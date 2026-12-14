@@ -1059,11 +1059,11 @@ const SOURCES = [
     nav:   'Doanh thu HQC300',
     title: 'DOANH THU HQC300',
     sub:   'Đơn hàng · USD',
-    schema:'revenue',
+    schema:'cpv',
     // Một trang có thể gộp nhiều sheet. Để `name` rỗng thì SÀN lấy theo cột
     // "Sàn" trong sheet; điền `name` thì mọi dòng của sheet đó mang tên sàn ấy.
     sheets:[
-      { name:'', url:'https://docs.google.com/spreadsheets/d/1xFAwpavhqTyy-3tSFhYXCmmAkSolePHeukQQ1HtR0NU/edit?gid=1323746777#gid=1323746777' },
+      { name:'', url:'https://docs.google.com/spreadsheets/d/1xFAwpavhqTyy-3tSFhYXCmmAkSolePHeukQQ1HtR0NU/edit?gid=903147912#gid=903147912' },
     ],
   },
 ];
@@ -1187,6 +1187,38 @@ const SCHEMAS = {
                         : 'chưa có đơn nào bị huỷ'},
       ];
     },
+  },
+};
+
+/* Sao kê CPV HQC300 (tab gid 903147912) — cùng cách hiển thị với
+   `revenue`, chỉ khác vị trí cột và trạng thái viết bằng tiếng Anh.
+   A Sàn · B Order ID · C Sản phẩm · D Số lượng · E Trạng thái đơn
+   F Ghi nhận tiền · G Doanh thu (USD, trước phí) · H Loại tiền tệ
+   I Phí · J Sau phí · K VND · L Tỷ giá · M Ngày · N Games · O SPDV
+   Nhiều cột không có tiêu đề nên dùng vị trí cột mặc định.        */
+SCHEMAS.cpv = {
+  ...SCHEMAS.revenue,
+  cols:{
+    date  :{names:['ngay tao don','ngay','date'],               fallback:12}, // M
+    bu    :{names:['san','platform'],                           fallback:0},  // A
+    item  :{names:['san pham','ten san pham','product'],        fallback:2},  // C
+    amount:{names:['doanh thu','revenue'],                      fallback:6},  // G
+    qty   :{names:['so luong','sl','qty'],                      fallback:3},  // D
+    group :{names:['trang thai don','trang thai','status'],     fallback:4},  // E
+    stt   :{names:['order id','ma don'],                        fallback:1},  // B
+  },
+  // Header là dòng có cả "Order ID" và "Sản phẩm" (phía trên có dòng ghi chú và dòng tổng)
+  findHeader(rows){
+    return rows.findIndex(r=>{ const s=new Set(r.map(normHeader)); return s.has('order id') && s.has('san pham'); });
+  },
+  groupOf(raw){
+    const t=normHeader(raw).replace(/_/g,' ');
+    if(!t) return ST_OTHER;
+    if(/completed|hoan thanh|done/.test(t))                          return ST_DONE;
+    if(/refund|cancel|huy|failed/.test(t))                           return ST_CANCEL;
+    if(/shipp|awaiting confirm|dang xu ly|processing/.test(t))       return ST_DOING;
+    if(/unpaid|verifying|pending|cho xu ly/.test(t))                 return ST_WAIT;
+    return ST_OTHER;   // DISPUTE_* … để riêng cho dễ thấy
   },
 };
 const DEFAULT_SCHEMA = Object.keys(SCHEMAS)[0];
