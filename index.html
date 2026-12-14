@@ -1059,11 +1059,18 @@ const SOURCES = [
     nav:   'Doanh thu HQC300',
     title: 'DOANH THU HQC300',
     sub:   'Đơn hàng · USD',
-    schema:'cpv',
+    schema:'revenue',
     // Một trang có thể gộp nhiều sheet. Để `name` rỗng thì SÀN lấy theo cột
     // "Sàn" trong sheet; điền `name` thì mọi dòng của sheet đó mang tên sàn ấy.
+    // `schema` riêng cho từng sheet (bỏ trống = theo trang); `months` = chỉ lấy
+    // các tháng này, `skipMonths` = bỏ các tháng này (để 2 sheet không cộng trùng).
     sheets:[
-      { name:'', url:'https://docs.google.com/spreadsheets/d/1xFAwpavhqTyy-3tSFhYXCmmAkSolePHeukQQ1HtR0NU/edit?gid=903147912#gid=903147912' },
+      // Tab cũ: giữ số liệu đến hết tháng 11 để so sánh
+      { name:'', label:'Tab cũ (T7–T11)', schema:'revenue', skipMonths:[12],
+        url:'https://docs.google.com/spreadsheets/d/1xFAwpavhqTyy-3tSFhYXCmmAkSolePHeukQQ1HtR0NU/edit?gid=1323746777#gid=1323746777' },
+      // Tab sao kê CPV: chỉ lấy tháng 12
+      { name:'', label:'Sao kê CPV (T12)', schema:'cpv', months:[12],
+        url:'https://docs.google.com/spreadsheets/d/1xFAwpavhqTyy-3tSFhYXCmmAkSolePHeukQQ1HtR0NU/edit?gid=903147912#gid=903147912' },
     ],
   },
 ];
@@ -1071,7 +1078,8 @@ const SOURCES = [
 /* Danh sách sheet của một trang, đã chuẩn hoá thành {name, csv} */
 function sheetsOf(src){
   const list = src.sheets && src.sheets.length ? src.sheets : [{name:'', url:src.url}];
-  return list.map(s=>({name:s.name||'', csv:csvUrlOf(s)})).filter(s=>s.csv);
+  return list.map(s=>({name:s.name||'', label:s.label||s.name||'Sheet', csv:csvUrlOf(s),
+    schema:s.schema, months:s.months, skipMonths:s.skipMonths})).filter(s=>s.csv);
 }
 
 /* Tự động đọc lại dữ liệu mỗi 60 giây */
@@ -1399,7 +1407,7 @@ function normHeader(s){
 /* ─── Parse 1 sheet ───────────────────────────────────────
    sheetName khác rỗng (trang nhiều sheet) thì tên đó trở thành
    SÀN của mọi dòng; ngược lại lấy theo cột BU trong sheet.    */
-function parseSheet(text, sc, sheetName){
+function parseSheet(text, sc, sheetName, range={}){
   const allRows=Papa.parse(text,{skipEmptyLines:false}).data;
 
   // Tìm dòng header theo cách riêng của từng loại sheet (-1 = sheet không có header)
@@ -1445,7 +1453,9 @@ function parseSheet(text, sc, sheetName){
   }).filter(Boolean);
 
   let empty=0;
-  const kept=sc.keep ? parsed.filter(r=>{ const k=sc.keep(r); if(!k) empty++; return k; }) : parsed;
+  const kept=(sc.keep ? parsed.filter(r=>{ const k=sc.keep(r); if(!k) empty++; return k; }) : parsed)
+    .filter(r=>{ const m=parseInt(r[2].split('/')[1]);   // r[2] = "dd/mm"
+      return (!range.months || range.months.includes(m)) && !(range.skipMonths||[]).includes(m); });
 
   if(!kept.length) throw new Error(
     `không đọc được dòng nào (cột dò được: ${sc.itemLabel}=${iItem}, Ngày=${iDate}, Tiền=${iAmt}`
@@ -1482,8 +1492,9 @@ async function loadData(force=false){
         const res=await fetch(sh.csv+sep+'t='+now,{cache:'no-store'});
         if(!res.ok) throw new Error(`HTTP ${res.status}`);
         const text=await res.text();
-        return {name:sh.name, sig:sigOf(text), ...parseSheet(text, sc, sh.name)};
-      }catch(e){ return {name:sh.name, err:e.message}; }
+        const shSc=sh.schema&&SCHEMAS[sh.schema] ? SCHEMAS[sh.schema] : sc;
+        return {name:sh.label, sig:sigOf(text), ...parseSheet(text, shSc, sh.name, sh)};
+      }catch(e){ return {name:sh.label, err:e.message}; }
     }));
 
     const ok =results.filter(r=>!r.err);
