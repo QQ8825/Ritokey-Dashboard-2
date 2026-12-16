@@ -979,16 +979,6 @@ footer{
       <div class="chart-wrap"><canvas id="chart-month"></canvas></div>
     </div>
 
-    <!-- Weekly status chart -->
-    <div class="card" style="margin-bottom:14px">
-      <div class="sec-title" style="flex-wrap:wrap;gap:8px">
-        <span class="sec-dot" style="background:var(--red)"></span>
-        <span id="sec-week">Trạng Thái Đơn Hàng Theo Tuần</span>
-        <div class="cp-wrap" id="cp-week"></div>
-      </div>
-      <div class="chart-wrap"><canvas id="chart-weekly"></canvas></div>
-    </div>
-
     <!-- So sánh cùng kỳ -->
     <div class="card" style="margin-bottom:14px">
       <div class="sec-title" style="flex-wrap:wrap;gap:8px">
@@ -1309,7 +1299,7 @@ let curId = SOURCES[0].id;
 let S     = STATE[curId];                       // state của trang đang xem
 const curSrc = () => SOURCES.find(s=>s.id===curId);
 
-let chartCombo=null, chartWeekly=null, chartCmpA=null, chartCmpB=null, chartMonth=null;
+let chartCombo=null, chartCmpA=null, chartCmpB=null, chartMonth=null;
 
 const SKU_PALETTE_LIGHT=['#2563eb','#059669','#d97706','#dc2626','#7c3aed','#ea580c','#0891b2','#db2777','#65a30d','#0284c7'];
 const SKU_PALETTE_DARK =['#60a5fa','#34d399','#fbbf24','#f87171','#a78bfa','#fb923c','#22d3ee','#f472b6','#a3e635','#38bdf8'];
@@ -1847,7 +1837,6 @@ function render(){
 
   renderComboChart(f);
   renderMonthChart();
-  renderWeeklyChart();
   renderSKUBars(f);
   renderBURows(f);
   renderCompare();
@@ -1856,7 +1845,6 @@ function render(){
   const put2=(i,t)=>{ const e=document.getElementById(i); if(e) e.textContent=t; };
   put2('sec-combo',`Doanh Thu Theo Ngày & ${dl(cardState('combo').dim)}`);
   put2('sec-month',`Doanh Thu Theo Tháng & ${dl(cardState('month').dim)}`);
-  put2('sec-week', `Doanh Thu Theo Tuần & ${dl(cardState('week').dim)}`);
   put2('sec-item', `Top ${dl(cardState('item').dim)} theo Doanh Thu`);
   put2('sec-bu',   `Theo ${dl(cardState('butbl').dim)}`);
 }
@@ -1997,7 +1985,7 @@ document.addEventListener('change',e=>{
   cpSet(wrap.id.replace(/^cp-/,''), [lbl], cb.checked);
 });
 
-const CARD_IDS=['combo','month','week','cmp','item','butbl'];
+const CARD_IDS=['combo','month','cmp','item','butbl'];
 function renderAllPickers(){ CARD_IDS.forEach(renderPicker); }
 
 /* ─── Combo chart ─────────────────────────────────────── */
@@ -2133,55 +2121,6 @@ function renderMonthChart(){
         y2:{position:'right',grace:'12%',
             ticks:{color:CHART_DEFAULTS.tickColor,font:{family:CHART_DEFAULTS.fontMono,size:10}},
             grid:{display:false},border:{display:false}},
-      }
-    }
-  });
-}
-
-/* ─── Weekly status chart ─────────────────────────────── */
-function renderWeeklyChart(){
-  const sc=curSchema();
-  const c=cardState('week'), idx=DIM_IDX[c.dim];
-  const rows=cardRows('week', getFiltered());
-
-  const present=new Set(rows.map(r=>getWeekLabel(r[2])));
-  const weeks=S.ALL_WEEKS.filter(w=>present.has(w));          // ALL_WEEKS vốn đúng thứ tự thời gian
-  const byWeek={}; weeks.forEach(w=>byWeek[w]=[]);
-  rows.forEach(r=>{ const w=getWeekLabel(r[2]); if(byWeek[w]) byWeek[w].push(r); });
-
-  const keys=cardKeys('week',rows);
-  const series=keys.map((k,i)=>({
-    label:k, color:dimColor(c.dim,k,i),
-    data:weeks.map(w=>sc.weekMeasure(byWeek[w].filter(r=>(r[idx]||'—')===k))),
-  }));
-  const totalData=weeks.map((_,i)=>series.reduce((a,sv)=>a+sv.data[i],0));
-  const last=series.length-1;
-
-  if(chartWeekly) chartWeekly.destroy();
-  const ctx=document.getElementById('chart-weekly').getContext('2d');
-  chartWeekly=new Chart(ctx,{
-    data:{labels:weeks,datasets:[
-      ...series.map((sv,i)=>({
-        type:'bar',label:sv.label,data:sv.data,backgroundColor:sv.color,stack:'s',
-        borderRadius:i===last?{topLeft:5,topRight:5}:0,
-      })),
-      {type:'line',label:'Tổng',data:totalData,borderColor:'#7c3aed',backgroundColor:'transparent',
-       borderWidth:2.5,pointBackgroundColor:'#7c3aed',pointRadius:3,tension:.3},
-    ]},
-    options:{
-      responsive:true,maintainAspectRatio:false,
-      plugins:{
-        legend:{labels:{color:CHART_DEFAULTS.tickColor,font:{family:CHART_DEFAULTS.fontMono,size:11}}},
-        tooltip:{backgroundColor:CHART_DEFAULTS.cardBg,borderColor:CHART_DEFAULTS.gridColor,borderWidth:1,
-          titleColor:CHART_DEFAULTS.tickColor,bodyColor:CHART_DEFAULTS.textColor,
-          callbacks:{label:c2=>sc.weekIsMoney?moneyFull(c2.parsed.y):c2.parsed.y+sc.weekUnit}},
-      },
-      scales:{
-        x:{ticks:{color:CHART_DEFAULTS.tickColor,font:{family:CHART_DEFAULTS.fontMono,size:10}},
-           grid:{color:CHART_DEFAULTS.gridColor},border:{color:CHART_DEFAULTS.gridColor}},
-        y:{ticks:{color:CHART_DEFAULTS.tickColor,font:{family:CHART_DEFAULTS.fontMono,size:10},
-             callback:v=>sc.weekIsMoney?money(v):v},
-           grid:{color:CHART_DEFAULTS.gridColor},border:{display:false}},
       }
     }
   });
@@ -2801,7 +2740,6 @@ function syncFilterUI(){
   put('sec-combo',      `Doanh Thu Theo Ngày & ${dimLabel(cardState('combo').dim)}`);
   put('sec-combo-hint', `Cột = Doanh thu · Đường = ${sc.lineLabel}`);
   put('sec-month',      `Doanh Thu Theo Tháng & ${dimLabel(cardState('month').dim)}`);
-  put('sec-week',       `Doanh Thu Theo Tuần & ${dimLabel(cardState('week').dim)}`);
   put('sec-item',       `Top ${dimLabel(cardState('item').dim)} theo Doanh Thu`);
   put('sec-bu',         `Theo ${dimLabel(cardState('butbl').dim)}`);
   put('th-bu',          sc.titles.buCol);
