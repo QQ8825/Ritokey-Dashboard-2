@@ -101,6 +101,7 @@ body{padding:0}
 /* ── Layout ── */
 .wrap{max-width:1320px;margin:0 auto}
 .grid-4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.grid-5{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
 .grid-2{display:grid;grid-template-columns:1.4fr 1fr;gap:14px}
 
 /* ── Cards ── */
@@ -281,6 +282,7 @@ header{
 .kpi.k-blue::before{background:var(--blue)}
 .kpi.k-yellow::before{background:var(--yellow)}
 .kpi.k-red::before{background:var(--red)}
+.kpi.k-purple::before{background:var(--purple)}
 .kpi-glow{
   position:absolute;right:-16px;top:-16px;
   width:90px;height:90px;border-radius:50%;pointer-events:none;
@@ -290,12 +292,14 @@ header{
 .k-blue  .kpi-glow{background:var(--blue-l)}
 .k-yellow .kpi-glow{background:var(--yellow-l)}
 .k-red   .kpi-glow{background:var(--red-l)}
+.k-purple .kpi-glow{background:var(--purple-l)}
 .kpi-label{font-size:10px;color:var(--muted2);text-transform:uppercase;letter-spacing:.9px;font-weight:700;margin-bottom:10px}
 .kpi-val{font-size:28px;font-weight:700;font-family:var(--mono);line-height:1}
 .k-green  .kpi-val{color:var(--green)}
 .k-blue   .kpi-val{color:var(--blue)}
 .k-yellow .kpi-val{color:var(--yellow)}
 .k-red    .kpi-val{color:var(--red)}
+.k-purple .kpi-val{color:var(--purple)}
 .kpi-sub{font-size:10px;color:var(--muted);margin-top:6px;font-family:var(--mono)}
 
 /* ── Section title ── */
@@ -579,6 +583,7 @@ footer{
 /* ── Responsive ── */
 @media(max-width:900px){
   .grid-4{grid-template-columns:repeat(2,1fr)}
+  .grid-5{grid-template-columns:repeat(2,1fr)}
   .grid-2{grid-template-columns:1fr}
   .main{padding:14px}
   #dr-panel{min-width:300px}
@@ -919,7 +924,7 @@ footer{
     </div>
 
     <!-- KPIs -->
-    <div class="grid-4" style="margin-bottom:16px">
+    <div class="grid-5" style="margin-bottom:16px">
       <div class="kpi k-green">
         <div class="kpi-glow"></div>
         <div class="kpi-label" id="kpi-orders-label">Tổng đơn hàng</div>
@@ -943,6 +948,12 @@ footer{
         <div class="kpi-label" id="kpi-cancel-label">Tỷ lệ Cancel</div>
         <div class="kpi-val" id="kpi-cancel">—</div>
         <div class="kpi-sub" id="kpi-cancel-sub">—</div>
+      </div>
+      <div class="kpi k-purple">
+        <div class="kpi-glow"></div>
+        <div class="kpi-label" id="kpi-pl2a-label">PL2A</div>
+        <div class="kpi-val" id="kpi-pl2a">—</div>
+        <div class="kpi-sub" id="kpi-pl2a-sub">—</div>
       </div>
     </div>
 
@@ -1193,6 +1204,7 @@ const SCHEMAS = {
         {label:'Tỷ lệ huỷ', val:rate.replace('.',',')+'%',
          sub: cx.length ? `${cx.length} đơn huỷ · ${money(cx.reduce((s,r)=>s+r[3],0))}`
                         : 'chưa có đơn nào bị huỷ'},
+        pl2aCard(f),
       ];
     },
   },
@@ -1214,6 +1226,8 @@ SCHEMAS.cpv = {
     qty   :{names:['so luong','sl','qty'],                      fallback:3},  // D
     group :{names:['trang thai don','trang thai','status'],     fallback:4},  // E
     stt   :{names:['order id','ma don'],                        fallback:1},  // B
+    cost  :{names:['gia von usd'],                              fallback:-1}, // V
+    pl2a  :{names:['pl2a usd'],                                 fallback:-1}, // X
   },
   // Header là dòng có cả "Order ID" và "Sản phẩm" (phía trên có dòng ghi chú và dòng tổng)
   findHeader(rows){
@@ -1229,6 +1243,17 @@ SCHEMAS.cpv = {
     return ST_OTHER;   // DISPUTE_* … để riêng cho dễ thấy
   },
 };
+
+/* Thẻ PL2A — lấy cột "Giá vốn USD" và "PL2A USD" của tab Sao kê CPV.
+   PL2A USD = Giá bán sau phí USD − Giá vốn USD (sheet tự tính từng dòng).
+   Tab cũ (T7–T11) không có 2 cột này nên r[7]/r[8] = null và không được cộng. */
+function pl2aCard(f){
+  const has=f.filter(r=>r[7]!=null||r[8]!=null);
+  if(!has.length) return {label:'PL2A', val:'—', sub:'chỉ có ở tab Sao kê CPV (T12)'};
+  const cost=has.reduce((s,r)=>s+(r[7]||0),0);
+  const pl  =has.reduce((s,r)=>s+(r[8]||0),0);
+  return {label:'PL2A', val:money(pl), sub:`Giá vốn USD ${money(cost)} · ${has.length} đơn`};
+}
 const DEFAULT_SCHEMA = Object.keys(SCHEMAS)[0];
 const schemaOf  = src => SCHEMAS[src.schema] || SCHEMAS[DEFAULT_SCHEMA];
 const curSchema = () => schemaOf(curSrc());
@@ -1424,7 +1449,8 @@ function parseSheet(text, sc, sheetName, range={}){
     return def.fallback;
   };
   const iItem=iOf('item'), iDate=iOf('date'), iAmt=iOf('amount'),
-        iGroup=iOf('group'), iBU=iOf('bu'), iQty=iOf('qty'), iSTT=iOf('stt');
+        iGroup=iOf('group'), iBU=iOf('bu'), iQty=iOf('qty'), iSTT=iOf('stt'),
+        iCost=iOf('cost'), iPL=iOf('pl2a');   // chỉ tab CPV có; không có thì -1
 
   const rows=allRows.slice(headerIdx+1).filter(r=>r.some(c=>c?.toString().trim()));
   if(!rows.length) throw new Error('sheet trống hoặc header không đúng');
@@ -1449,7 +1475,9 @@ function parseSheet(text, sc, sheetName, range={}){
     const qty    = iQty>=0 ? parseQty(cell(c,iQty)) : 0;
     const group  = sc.groupOf(cell(c,iGroup));
     const bu     = sheetName || cell(c,iBU) || '—';
-    return [cell(c,iSTT), item, date, amount, group, bu, qty];
+    // r[7] Giá vốn USD, r[8] PL2A USD — null khi sheet không có cột / ô trống
+    const opt    = i => { const v=cell(c,i); return v ? toAmount(v) : null; };
+    return [cell(c,iSTT), item, date, amount, group, bu, qty, opt(iCost), opt(iPL)];
   }).filter(Boolean);
 
   let empty=0;
@@ -1781,6 +1809,7 @@ const KPI_SLOTS=[
   ['kpi-rev-label',   'kpi-rev',   'kpi-rev-full'],
   ['kpi-avg-label',   'kpi-avg',   'kpi-avg-full'],
   ['kpi-cancel-label','kpi-cancel','kpi-cancel-sub'],
+  ['kpi-pl2a-label',  'kpi-pl2a',  'kpi-pl2a-sub'],
 ];
 
 function render(){
