@@ -2180,7 +2180,7 @@ function renderMonthChart(){
   const alpha=m=>(S.selMonth==null||S.selMonth===m)?'CC':'3D';   // tháng đang chọn đậm hơn
   const keys=cardKeys('month',rows);
   const barSets=keys.map((k,i)=>({
-    type:'bar',label:k,stack:'m',yAxisID:'y',
+    type:'bar',label:k,stack:'m',yAxisID:'y',skipNull:true,
     data:months.map(m=>sum(byMonth[m].filter(r=>(r[idx]||'—')===k))),
     backgroundColor:months.map(m=>dimColor(c.dim,k,i).slice(0,7)+alpha(m)),
     borderRadius:i===keys.length-1?{topLeft:5,topRight:5}:0,
@@ -2196,7 +2196,8 @@ function renderMonthChart(){
     if(x.pl2a!=null && S.selBUs.has(x.bu) && months.includes(m)) plByMonth[m]=(plByMonth[m]||0)+x.pl2a;
   });
   const plSet={type:'bar',label:'PL2A',stack:'pl',yAxisID:'y',ownLabel:purple,
-    data:months.map(m=>plByMonth[m]||0),
+    // Tháng không có PL2A để null + skipNull → không chừa chỗ trống, cột doanh thu nằm giữa
+    data:months.map(m=>plByMonth[m]||null),skipNull:true,
     backgroundColor:months.map(m=>purple+alpha(m)),borderRadius:{topLeft:5,topRight:5}};
 
   if(chartMonth) chartMonth.destroy();
