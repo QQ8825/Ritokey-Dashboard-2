@@ -1076,7 +1076,7 @@ const SOURCES = [
     // Sàn chỉ góp vào ô PL2A (không có đơn hàng): đọc dòng `row` của sheet
     // "Báo cáo ngày" (mỗi cột là 1 ngày, tiền VND) rồi chia `rate` ra USD.
     pl2aSheets:[
-      { name:'Ritokey', row:'PL1B', rate:26000,
+      { name:'Ritokey', row:'PL1B', rate:26000, months:[12],   // chỉ lấy tháng 12
         url:'https://docs.google.com/spreadsheets/d/1UumGitHBpABxj0C2yDP59-IV693bD7CqbjJt94ygY78/edit?gid=851205159#gid=851205159' },
     ],
   },
@@ -1512,9 +1512,11 @@ function parsePL2ASheet(text, cfg){
   const out=[];
   dRow.forEach((c,i)=>{
     if(!isDM(c)) return;
+    const date=normalizeDate(c.trim());
+    if(cfg.months && !cfg.months.includes(+date.split('/')[1])) return;
     const vnd=parseAmountWith(vRow[i],',');
     if(!vnd) return;
-    out.push({date:normalizeDate(c.trim()), bu:cfg.name, pl2a:vnd/(cfg.rate||26000)});
+    out.push({date, bu:cfg.name, pl2a:vnd/(cfg.rate||26000)});
   });
   return out;
 }
