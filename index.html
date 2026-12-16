@@ -2146,12 +2146,20 @@ const monthTotalPlugin={
       if(!v) return;
       let top=Infinity, x=null;
       chart.data.datasets.forEach((ds,di)=>{
-        if(ds.type!=='bar') return;
+        if(ds.type!=='bar' || ds.ownLabel) return;     // cột tự ghi số riêng (PL2A) không tính vào tổng
         const el=chart.getDatasetMeta(di).data[i];
         if(!el) return;
         top=Math.min(top,el.y); x=el.x;
       });
       if(x!=null && isFinite(top)) ctx.fillText(money(v), x, top-6);
+    });
+    // Cột có ownLabel ghi số của chính nó, cùng màu cột
+    chart.data.datasets.forEach((ds,di)=>{
+      if(!ds.ownLabel || chart.getDatasetMeta(di).hidden) return;
+      ctx.fillStyle=ds.ownLabel;
+      chart.getDatasetMeta(di).data.forEach((el,i)=>{
+        const v=ds.data[i]; if(v) ctx.fillText(money(v), el.x, el.y-6);
+      });
     });
     ctx.restore();
   }
@@ -2178,11 +2186,25 @@ function renderMonthChart(){
     borderRadius:i===keys.length-1?{topLeft:5,topRight:5}:0,
   }));
 
+  // Cột PL2A đứng cạnh cột doanh thu: PL2A USD của tab CPV + sàn VN (Ritokey)
+  // Màu hồng: tím đã dùng cho sàn G1 nên tránh để không nhầm
+  const purple=isDark()?'#f472b6':'#db2777';
+  const plByMonth={};
+  rows.forEach(r=>{ if(r[8]!=null){ const m=monthOf(r[2]); plByMonth[m]=(plByMonth[m]||0)+r[8]; } });
+  if(S.selStatus==='all') (S.PL_EXTRA||[]).forEach(x=>{
+    const m=monthOf(x.date);
+    if(x.pl2a!=null && S.selBUs.has(x.bu) && months.includes(m)) plByMonth[m]=(plByMonth[m]||0)+x.pl2a;
+  });
+  const plSet={type:'bar',label:'PL2A',stack:'pl',yAxisID:'y',ownLabel:purple,
+    data:months.map(m=>plByMonth[m]||0),
+    backgroundColor:months.map(m=>purple+alpha(m)),borderRadius:{topLeft:5,topRight:5}};
+
   if(chartMonth) chartMonth.destroy();
   chartMonth=new Chart(document.getElementById('chart-month').getContext('2d'),{
     plugins:[monthTotalPlugin],
     data:{labels:months.map(m=>`Tháng ${m}`),datasets:[
       ...barSets,
+      ...(Object.keys(plByMonth).length ? [plSet] : []),
       {type:'line',label:sc.lineLabel,data:orders,yAxisID:'y2',
        borderColor:'#d97706',backgroundColor:'transparent',borderWidth:2.5,
        pointBackgroundColor:'#d97706',pointRadius:4,tension:.3},
