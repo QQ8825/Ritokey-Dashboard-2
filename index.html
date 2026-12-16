@@ -984,6 +984,16 @@ footer{
       <div class="chart-wrap"><canvas id="chart-month"></canvas></div>
     </div>
 
+    <!-- PL2A theo tháng (chỉ PL2A, không lẫn doanh thu) -->
+    <div class="card" style="margin-bottom:14px" id="card-pl2a">
+      <div class="sec-title">
+        <span class="sec-dot" style="background:var(--purple)"></span>
+        <span>PL2A Theo Tháng &amp; Sàn</span>
+        <span class="sec-right">Chỉ các tháng có số PL2A · không theo bộ lọc tháng</span>
+      </div>
+      <div class="chart-wrap"><canvas id="chart-pl2a"></canvas></div>
+    </div>
+
     <!-- So sánh cùng kỳ -->
     <div class="card" style="margin-bottom:14px">
       <div class="sec-title" style="flex-wrap:wrap;gap:8px">
@@ -1339,7 +1349,7 @@ let curId = SOURCES[0].id;
 let S     = STATE[curId];                       // state của trang đang xem
 const curSrc = () => SOURCES.find(s=>s.id===curId);
 
-let chartCombo=null, chartCmpA=null, chartCmpB=null, chartMonth=null;
+let chartCombo=null, chartCmpA=null, chartCmpB=null, chartMonth=null, chartPL2A=null;
 
 const SKU_PALETTE_LIGHT=['#2563eb','#059669','#d97706','#dc2626','#7c3aed','#ea580c','#0891b2','#db2777','#65a30d','#0284c7'];
 const SKU_PALETTE_DARK =['#60a5fa','#34d399','#fbbf24','#f87171','#a78bfa','#fb923c','#22d3ee','#f472b6','#a3e635','#38bdf8'];
@@ -1923,6 +1933,7 @@ function render(){
 
   renderComboChart(f);
   renderMonthChart();
+  renderPL2AChart();
   renderSKUBars(f);
   renderBURows(f);
   renderCompare();
@@ -2146,20 +2157,12 @@ const monthTotalPlugin={
       if(!v) return;
       let top=Infinity, x=null;
       chart.data.datasets.forEach((ds,di)=>{
-        if(ds.type!=='bar' || ds.ownLabel) return;     // cột tự ghi số riêng (PL2A) không tính vào tổng
+        if(ds.type!=='bar') return;
         const el=chart.getDatasetMeta(di).data[i];
         if(!el) return;
         top=Math.min(top,el.y); x=el.x;
       });
       if(x!=null && isFinite(top)) ctx.fillText(money(v), x, top-6);
-    });
-    // Cột có ownLabel ghi số của chính nó, cùng màu cột
-    chart.data.datasets.forEach((ds,di)=>{
-      if(!ds.ownLabel || chart.getDatasetMeta(di).hidden) return;
-      ctx.fillStyle=ds.ownLabel;
-      chart.getDatasetMeta(di).data.forEach((el,i)=>{
-        const v=ds.data[i]; if(v) ctx.fillText(money(v), el.x, el.y-6);
-      });
     });
     ctx.restore();
   }
@@ -2180,32 +2183,17 @@ function renderMonthChart(){
   const alpha=m=>(S.selMonth==null||S.selMonth===m)?'CC':'3D';   // tháng đang chọn đậm hơn
   const keys=cardKeys('month',rows);
   const barSets=keys.map((k,i)=>({
-    type:'bar',label:k,stack:'m',yAxisID:'y',skipNull:true,
+    type:'bar',label:k,stack:'m',yAxisID:'y',
     data:months.map(m=>sum(byMonth[m].filter(r=>(r[idx]||'—')===k))),
     backgroundColor:months.map(m=>dimColor(c.dim,k,i).slice(0,7)+alpha(m)),
     borderRadius:i===keys.length-1?{topLeft:5,topRight:5}:0,
   }));
-
-  // Cột PL2A đứng cạnh cột doanh thu: PL2A USD của tab CPV + sàn VN (Ritokey)
-  // Màu hồng: tím đã dùng cho sàn G1 nên tránh để không nhầm
-  const purple=isDark()?'#f472b6':'#db2777';
-  const plByMonth={};
-  rows.forEach(r=>{ if(r[8]!=null){ const m=monthOf(r[2]); plByMonth[m]=(plByMonth[m]||0)+r[8]; } });
-  if(S.selStatus==='all') (S.PL_EXTRA||[]).forEach(x=>{
-    const m=monthOf(x.date);
-    if(x.pl2a!=null && S.selBUs.has(x.bu) && months.includes(m)) plByMonth[m]=(plByMonth[m]||0)+x.pl2a;
-  });
-  const plSet={type:'bar',label:'PL2A',stack:'pl',yAxisID:'y',ownLabel:purple,
-    // Tháng không có PL2A để null + skipNull → không chừa chỗ trống, cột doanh thu nằm giữa
-    data:months.map(m=>plByMonth[m]||null),skipNull:true,
-    backgroundColor:months.map(m=>purple+alpha(m)),borderRadius:{topLeft:5,topRight:5}};
 
   if(chartMonth) chartMonth.destroy();
   chartMonth=new Chart(document.getElementById('chart-month').getContext('2d'),{
     plugins:[monthTotalPlugin],
     data:{labels:months.map(m=>`Tháng ${m}`),datasets:[
       ...barSets,
-      ...(Object.keys(plByMonth).length ? [plSet] : []),
       {type:'line',label:sc.lineLabel,data:orders,yAxisID:'y2',
        borderColor:'#d97706',backgroundColor:'transparent',borderWidth:2.5,
        pointBackgroundColor:'#d97706',pointRadius:4,tension:.3},
@@ -2230,6 +2218,52 @@ function renderMonthChart(){
         y2:{position:'right',grace:'12%',
             ticks:{color:CHART_DEFAULTS.tickColor,font:{family:CHART_DEFAULTS.fontMono,size:10}},
             grid:{display:false},border:{display:false}},
+      }
+    }
+  });
+}
+
+/* ─── PL2A theo tháng & sàn ───────────────────────────────
+   Chỉ PL2A: cột PL2A USD của tab CPV (theo đơn) + sàn VN (Ritokey, PL1B ÷ tỷ giá).
+   Áp mọi bộ lọc trừ thời gian, giống biểu đồ doanh thu theo tháng.          */
+function renderPL2AChart(){
+  const by={};                                   // by[sàn][tháng]
+  const add=(b,m,v)=>{ (by[b]=by[b]||{})[m]=(by[b][m]||0)+v; };
+  S.RAW.filter(matchNonTime).forEach(r=>{ if(r[8]!=null) add(r[5],monthOf(r[2]),r[8]); });
+  if(S.selStatus==='all') (S.PL_EXTRA||[]).forEach(x=>{
+    if(x.pl2a!=null && S.selBUs.has(x.bu)) add(x.bu,monthOf(x.date),x.pl2a);
+  });
+  const months=[...new Set(Object.values(by).flatMap(o=>Object.keys(o).map(Number)))].sort((a,b)=>a-b);
+  document.getElementById('card-pl2a').style.display=months.length?'':'none';
+  if(chartPL2A) chartPL2A.destroy();
+  if(!months.length){ chartPL2A=null; return; }
+  const keys=S.ALL_BUS.filter(b=>by[b]);
+  const totals=months.map(m=>keys.reduce((s,b)=>s+(by[b][m]||0),0));
+  chartPL2A=new Chart(document.getElementById('chart-pl2a').getContext('2d'),{
+    type:'bar',
+    plugins:[monthTotalPlugin],
+    data:{labels:months.map(m=>`Tháng ${m}`),datasets:keys.map((b,i)=>({
+      type:'bar',label:b,stack:'pl',data:months.map(m=>by[b][m]||0),
+      backgroundColor:buColor(b)+'CC',
+      borderRadius:i===keys.length-1?{topLeft:5,topRight:5}:0,
+      maxBarThickness:140,
+    }))},
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      layout:{padding:{top:18}},
+      plugins:{
+        monthTotals:{values:totals},
+        legend:{labels:{color:CHART_DEFAULTS.tickColor,font:{family:CHART_DEFAULTS.fontMono,size:11}}},
+        tooltip:{backgroundColor:CHART_DEFAULTS.cardBg,borderColor:CHART_DEFAULTS.gridColor,borderWidth:1,
+          titleColor:CHART_DEFAULTS.tickColor,bodyColor:CHART_DEFAULTS.textColor,
+          callbacks:{label:c2=>`${c2.dataset.label}: ${moneyFull(c2.parsed.y)}`}},
+      },
+      scales:{
+        x:{stacked:true,ticks:{color:CHART_DEFAULTS.tickColor,font:{family:CHART_DEFAULTS.fontMono,size:10}},
+           grid:{color:CHART_DEFAULTS.gridColor},border:{color:CHART_DEFAULTS.gridColor}},
+        y:{stacked:true,grace:'12%',
+           ticks:{color:CHART_DEFAULTS.tickColor,font:{family:CHART_DEFAULTS.fontMono,size:10},callback:v=>money(v)},
+           grid:{color:CHART_DEFAULTS.gridColor},border:{display:false}},
       }
     }
   });
