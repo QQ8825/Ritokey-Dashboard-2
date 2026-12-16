@@ -1073,11 +1073,11 @@ const SOURCES = [
       { name:'', label:'Sao kê CPV (T12)', schema:'cpv', months:[12],
         url:'https://docs.google.com/spreadsheets/d/1xFAwpavhqTyy-3tSFhYXCmmAkSolePHeukQQ1HtR0NU/edit?gid=903147912#gid=903147912' },
     ],
-    // Sàn không có đơn hàng, chỉ góp vào ô PL2A (dòng PL1B) và ô Tổng doanh thu
-    // (dòng GMV): đọc sheet "Báo cáo ngày" (mỗi cột 1 ngày, tiền VND) rồi chia
-    // `rate` ra USD.
+    // Sàn không có đơn hàng chi tiết: đọc sheet "Báo cáo ngày" (mỗi cột 1 ngày,
+    // tiền VND) rồi chia `rate` ra USD. PL1B → ô PL2A, Doanh thu → ô Tổng doanh
+    // thu; số đơn ước tính = Doanh thu VND ÷ `orderValue`.
     pl2aSheets:[
-      { name:'Ritokey', rows:{pl2a:'PL1B', gmv:'GMV'}, rate:26000, months:[12],   // chỉ lấy tháng 12
+      { name:'Ritokey', rows:{pl2a:'PL1B', rev:'Doanh thu'}, rate:26000, orderValue:288000, months:[12],   // chỉ lấy tháng 12
         url:'https://docs.google.com/spreadsheets/d/1UumGitHBpABxj0C2yDP59-IV693bD7CqbjJt94ygY78/edit?gid=851205159#gid=851205159' },
     ],
   },
@@ -1192,16 +1192,18 @@ const SCHEMAS = {
       const rate= n?((cx.length/n)*100).toFixed(1):'0.0';
       const plats=S.RAW_BUS.slice();
       const perPlat=fn=>plats.length>1 ? plats.map(p=>`${p} ${fn(f.filter(r=>r[5]===p))}`).join(' · ') : null;
-      // GMV của sàn không có đơn hàng (Ritokey) cộng thêm vào tổng doanh thu
-      const gmv=extraBy('gmv'), gmvTot=Object.values(gmv).reduce((s,v)=>s+v,0);
-      const gmvSub=Object.entries(gmv).map(([b,v])=>`${b} ${money(v)}`).join(' · ');
-      const revSub=[perPlat(rows=>money(rows.reduce((s,r)=>s+r[3],0))), gmvSub].filter(Boolean).join(' · ');
+      // Sàn không có đơn hàng chi tiết (Ritokey): doanh thu và số đơn ước tính cộng thêm
+      const xRev=extraBy('rev'), xOrd=extraBy('orders');
+      Object.keys(xOrd).forEach(b=>{ xOrd[b]=Math.round(xOrd[b]); });
+      const sum=o=>Object.values(o).reduce((s,v)=>s+v,0);
+      const revAll=rev+sum(xRev), nAll=n+sum(xOrd), avgAll=nAll?revAll/nAll:0;
+      const join=(a,o,fn)=>[a].concat(Object.entries(o).map(([b,v])=>`${b} ${fn(v)}`)).filter(Boolean).join(' · ');
       return [
-        {label:'Tổng doanh thu', val:money(rev+gmvTot),
-         sub: revSub || moneyFull(rev)},
-        {label:'Tổng đơn hàng',  val:String(n),
-         sub: perPlat(rows=>String(rows.length)) || 'đơn ghi nhận'},
-        {label:'Trung bình / đơn', val:money(avg), sub:moneyFull(avg)},
+        {label:'Tổng doanh thu', val:money(revAll),
+         sub: join(perPlat(rows=>money(rows.reduce((s,r)=>s+r[3],0))), xRev, money) || moneyFull(revAll)},
+        {label:'Tổng đơn hàng',  val:String(nAll),
+         sub: join(perPlat(rows=>String(rows.length)), xOrd, String) || 'đơn ghi nhận'},
+        {label:'Trung bình / đơn', val:money(avgAll), sub:moneyFull(avgAll)},
         {label:'Tỷ lệ huỷ', val:rate.replace('.',',')+'%',
          sub: cx.length ? `${cx.length} đơn huỷ · ${money(cx.reduce((s,r)=>s+r[3],0))}`
                         : 'chưa có đơn nào bị huỷ'},
@@ -1319,7 +1321,10 @@ function blankState(){
       item  :{dim:'item',  sel:null},
       butbl :{dim:'bu',    sel:null},
     },
-    drStart:null, drEnd:null, cachedAt:0,
+    // Mặc định xem tháng hiện tại; muốn xem tổng / tháng khác thì chỉnh tay
+    drStart:new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+    drEnd:  new Date(new Date().getFullYear(), new Date().getMonth()+1, 0),
+    cachedAt:0,
     skipped:{noDate:0,noItem:0,empty:0,lostMoney:0},
   };
 }
@@ -1534,6 +1539,7 @@ function parsePL2ASheet(text, cfg){
     if(cfg.months && !cfg.months.includes(+date.split('/')[1])) return;
     const x={date, bu:cfg.name};
     Object.keys(vRows).forEach(k=>{ x[k]=parseAmountWith(vRows[k][i],',')/rate; });
+    if(cfg.orderValue && x.rev!=null) x.orders=x.rev*rate/cfg.orderValue;   // VND ÷ giá 1 đơn
     out.push(x);
   });
   return out;
@@ -2828,6 +2834,9 @@ function syncFilterUI(){
   updateDRLabel();
   document.querySelectorAll('.dr-preset').forEach(p=>
     p.classList.toggle('active', p.dataset.p==='all' && !S.drStart && !S.drEnd));
+  const tm=document.querySelector('.dr-preset[data-p="thismonth"]'), now=new Date();
+  if(tm && S.drStart && S.drEnd && S.drStart.getTime()===new Date(now.getFullYear(),now.getMonth(),1).getTime()
+        && S.drEnd.getTime()===new Date(now.getFullYear(),now.getMonth()+1,0).getTime()) tm.classList.add('active');
 }
 
 function switchPage(id){
