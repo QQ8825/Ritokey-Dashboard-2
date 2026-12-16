@@ -1073,10 +1073,11 @@ const SOURCES = [
       { name:'', label:'Sao kê CPV (T12)', schema:'cpv', months:[12],
         url:'https://docs.google.com/spreadsheets/d/1xFAwpavhqTyy-3tSFhYXCmmAkSolePHeukQQ1HtR0NU/edit?gid=903147912#gid=903147912' },
     ],
-    // Sàn chỉ góp vào ô PL2A (không có đơn hàng): đọc dòng `row` của sheet
-    // "Báo cáo ngày" (mỗi cột là 1 ngày, tiền VND) rồi chia `rate` ra USD.
+    // Sàn không có đơn hàng, chỉ góp vào ô PL2A (dòng PL1B) và ô Tổng doanh thu
+    // (dòng GMV): đọc sheet "Báo cáo ngày" (mỗi cột 1 ngày, tiền VND) rồi chia
+    // `rate` ra USD.
     pl2aSheets:[
-      { name:'Ritokey', row:'PL1B', rate:26000, months:[12],   // chỉ lấy tháng 12
+      { name:'Ritokey', rows:{pl2a:'PL1B', gmv:'GMV'}, rate:26000, months:[12],   // chỉ lấy tháng 12
         url:'https://docs.google.com/spreadsheets/d/1UumGitHBpABxj0C2yDP59-IV693bD7CqbjJt94ygY78/edit?gid=851205159#gid=851205159' },
     ],
   },
@@ -1191,9 +1192,13 @@ const SCHEMAS = {
       const rate= n?((cx.length/n)*100).toFixed(1):'0.0';
       const plats=S.RAW_BUS.slice();
       const perPlat=fn=>plats.length>1 ? plats.map(p=>`${p} ${fn(f.filter(r=>r[5]===p))}`).join(' · ') : null;
+      // GMV của sàn không có đơn hàng (Ritokey) cộng thêm vào tổng doanh thu
+      const gmv=extraBy('gmv'), gmvTot=Object.values(gmv).reduce((s,v)=>s+v,0);
+      const gmvSub=Object.entries(gmv).map(([b,v])=>`${b} ${money(v)}`).join(' · ');
+      const revSub=[perPlat(rows=>money(rows.reduce((s,r)=>s+r[3],0))), gmvSub].filter(Boolean).join(' · ');
       return [
-        {label:'Tổng doanh thu', val:money(rev),
-         sub: perPlat(rows=>money(rows.reduce((s,r)=>s+r[3],0))) || moneyFull(rev)},
+        {label:'Tổng doanh thu', val:money(rev+gmvTot),
+         sub: revSub || moneyFull(rev)},
         {label:'Tổng đơn hàng',  val:String(n),
          sub: perPlat(rows=>String(rows.length)) || 'đơn ghi nhận'},
         {label:'Trung bình / đơn', val:money(avg), sub:moneyFull(avg)},
@@ -1243,6 +1248,19 @@ SCHEMAS.cpv = {
 /* Thẻ PL2A — lấy cột "Giá vốn USD" và "PL2A USD" của tab Sao kê CPV.
    PL2A USD = Giá bán sau phí USD − Giá vốn USD (sheet tự tính từng dòng).
    Tab cũ (T7–T11) không có 2 cột này nên r[7]/r[8] = null và không được cộng. */
+/* Cộng một chỉ số (pl2a / gmv) của các sàn không có đơn hàng, theo sàn.
+   Áp bộ lọc sàn + thời gian; lọc trạng thái cụ thể thì bỏ qua (sàn này
+   không có trạng thái đơn). Chỉ tính các tháng dashboard đang có dữ liệu. */
+function extraBy(key){
+  const by={};
+  if(S.selStatus!=='all') return by;
+  (S.PL_EXTRA||[]).forEach(x=>{
+    if(x[key]==null) return;
+    if(!S.selBUs.has(x.bu) || !S.ALL_MONTHS.includes(monthOf(x.date)) || !matchTime(['', '', x.date])) return;
+    by[x.bu]=(by[x.bu]||0)+x[key];
+  });
+  return by;
+}
 function pl2aCard(f){
   // HQC300: cột PL2A USD của tab CPV, theo các dòng đang lọc
   const has=f.filter(r=>r[7]!=null||r[8]!=null);
@@ -1250,11 +1268,7 @@ function pl2aCard(f){
   has.forEach(r=>{ by[r[5]]=(by[r[5]]||0)+(r[8]||0); });
   // Sàn chỉ có PL2A: theo bộ lọc sàn + thời gian; lọc trạng thái cụ thể thì bỏ qua
   // (sàn này không có trạng thái đơn). Chỉ tính các tháng dashboard đang có dữ liệu.
-  if(S.selStatus==='all') (S.PL_EXTRA||[]).forEach(x=>{
-    const r=['', '', x.date, 0, '', x.bu];
-    if(!S.selBUs.has(x.bu) || !S.ALL_MONTHS.includes(monthOf(x.date)) || !matchTime(r)) return;
-    by[x.bu]=(by[x.bu]||0)+x.pl2a;
-  });
+  Object.entries(extraBy('pl2a')).forEach(([b,v])=>{ by[b]=(by[b]||0)+v; });
   const keys=S.ALL_BUS.filter(b=>b in by);
   if(!keys.length) return {label:'PL2A', val:'—', sub:'chưa có số PL2A trong khoảng đang lọc'};
   const pl=keys.reduce((s,b)=>s+by[b],0);
@@ -1505,18 +1519,22 @@ function parsePL2ASheet(text, cfg){
   const isDM=c=>/^\d{1,2}\/\d{1,2}$/.test((c||'').trim());
   let dRow=null, best=0;
   rows.forEach(r=>{ const n=r.filter(isDM).length; if(n>best){ best=n; dRow=r; } });
-  const want=normHeader(cfg.row);
-  const vRow=rows.find(r=>r.slice(0,3).some(c=>normHeader(c)===want));
   if(!dRow) throw new Error('không thấy dòng ngày (dd/mm)');
-  if(!vRow) throw new Error(`không thấy dòng ${cfg.row}`);
-  const out=[];
+  // Dòng đầu tiên có nhãn trùng (ở 3 cột đầu) cho từng chỉ số
+  const vRows={};
+  Object.entries(cfg.rows).forEach(([k,label])=>{
+    const want=normHeader(label);
+    vRows[k]=rows.find(r=>r.slice(0,3).some(c=>normHeader(c)===want));
+    if(!vRows[k]) throw new Error(`không thấy dòng ${label}`);
+  });
+  const rate=cfg.rate||26000, out=[];
   dRow.forEach((c,i)=>{
     if(!isDM(c)) return;
     const date=normalizeDate(c.trim());
     if(cfg.months && !cfg.months.includes(+date.split('/')[1])) return;
-    const vnd=parseAmountWith(vRow[i],',');
-    if(!vnd) return;
-    out.push({date, bu:cfg.name, pl2a:vnd/(cfg.rate||26000)});
+    const x={date, bu:cfg.name};
+    Object.keys(vRows).forEach(k=>{ x[k]=parseAmountWith(vRows[k][i],',')/rate; });
+    out.push(x);
   });
   return out;
 }
