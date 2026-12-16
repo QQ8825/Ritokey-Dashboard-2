@@ -897,6 +897,11 @@ footer{
         <div class="filter-label" id="lbl-bu">Business Unit</div>
         <div class="tags" id="f-bus"></div>
       </div>
+      <!-- Sàn trong nước (không có đơn hàng chi tiết, vd Ritokey) -->
+      <div class="filter-group" id="fg-vn" style="display:none">
+        <div class="filter-label">VN</div>
+        <div class="tags" id="f-bus-vn"></div>
+      </div>
       <!-- Trạng thái / Nhóm số lượng -->
       <div class="filter-group">
         <div class="filter-label" id="lbl-status">Trạng thái</div>
@@ -1132,7 +1137,7 @@ const SCHEMAS = {
   revenue:{
     currency:'USD',
     showBU:true,              // bộ lọc đa chọn dùng cho SÀN
-    buLabel:'Sàn',
+    buLabel:'Global',          // nhãn cụm sàn quốc tế; sàn VN (Ritokey) nằm cụm riêng
     filterField:4,            // ô lọc đơn chọn áp lên cột TRẠNG THÁI
     barSplitByBU:true,        // biểu đồ ngày xếp chồng doanh thu theo sàn
     itemLabel:'Sản phẩm',
@@ -1672,11 +1677,15 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>
   ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function initFilters(){
-  const fb=document.getElementById('f-bus');
-  fb.innerHTML=S.ALL_BUS.map(b=>{
+  const chip=b=>{
     const color=buTag(b);
     return `<span class="tag ${S.selBUs.has(b)?'active-'+color:''}" data-v="${esc(b)}" data-color="${color}" onclick="toggleBU(this)">${esc(b)}</span>`;
-  }).join('');
+  };
+  // Cụm Global = sàn có đơn hàng; cụm VN = sàn chỉ có số báo cáo ngày (Ritokey)
+  const vn=S.ALL_BUS.filter(b=>!S.RAW_BUS.includes(b));
+  document.getElementById('f-bus').innerHTML=S.RAW_BUS.map(chip).join('');
+  document.getElementById('f-bus-vn').innerHTML=vn.map(chip).join('');
+  document.getElementById('fg-vn').style.display=vn.length?'':'none';
   const sl=document.getElementById('sku-list');
   sl.innerHTML=S.ALL_SKUS.map(s=>`
     <label class="sku-item ${S.selSKUs.has(s)?'checked':''}" data-v="${esc(s)}" title="${esc(s)}">
