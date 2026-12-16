@@ -1073,6 +1073,12 @@ const SOURCES = [
       { name:'', label:'Sao kê CPV (T12)', schema:'cpv', months:[12],
         url:'https://docs.google.com/spreadsheets/d/1xFAwpavhqTyy-3tSFhYXCmmAkSolePHeukQQ1HtR0NU/edit?gid=903147912#gid=903147912' },
     ],
+    // Sàn chỉ góp vào ô PL2A (không có đơn hàng): đọc dòng `row` của sheet
+    // "Báo cáo ngày" (mỗi cột là 1 ngày, tiền VND) rồi chia `rate` ra USD.
+    pl2aSheets:[
+      { name:'Ritokey', row:'PL1B', rate:26000,
+        url:'https://docs.google.com/spreadsheets/d/1UumGitHBpABxj0C2yDP59-IV693bD7CqbjJt94ygY78/edit?gid=851205159#gid=851205159' },
+    ],
   },
 ];
 
@@ -1183,7 +1189,7 @@ const SCHEMAS = {
       const avg = n?rev/n:0;
       const cx  = f.filter(r=>r[4]===ST_CANCEL);
       const rate= n?((cx.length/n)*100).toFixed(1):'0.0';
-      const plats=S.ALL_BUS.slice();
+      const plats=S.RAW_BUS.slice();
       const perPlat=fn=>plats.length>1 ? plats.map(p=>`${p} ${fn(f.filter(r=>r[5]===p))}`).join(' · ') : null;
       return [
         {label:'Tổng doanh thu', val:money(rev),
@@ -1238,11 +1244,21 @@ SCHEMAS.cpv = {
    PL2A USD = Giá bán sau phí USD − Giá vốn USD (sheet tự tính từng dòng).
    Tab cũ (T7–T11) không có 2 cột này nên r[7]/r[8] = null và không được cộng. */
 function pl2aCard(f){
+  // HQC300: cột PL2A USD của tab CPV, theo các dòng đang lọc
   const has=f.filter(r=>r[7]!=null||r[8]!=null);
-  if(!has.length) return {label:'PL2A', val:'—', sub:'chỉ có ở tab Sao kê CPV (T12)'};
-  const cost=has.reduce((s,r)=>s+(r[7]||0),0);
-  const pl  =has.reduce((s,r)=>s+(r[8]||0),0);
-  return {label:'PL2A', val:money(pl), sub:`Giá vốn USD ${money(cost)} · ${has.length} đơn`};
+  const by={};
+  has.forEach(r=>{ by[r[5]]=(by[r[5]]||0)+(r[8]||0); });
+  // Sàn chỉ có PL2A: theo bộ lọc sàn + thời gian; lọc trạng thái cụ thể thì bỏ qua
+  // (sàn này không có trạng thái đơn). Chỉ tính các tháng dashboard đang có dữ liệu.
+  if(S.selStatus==='all') (S.PL_EXTRA||[]).forEach(x=>{
+    const r=['', '', x.date, 0, '', x.bu];
+    if(!S.selBUs.has(x.bu) || !S.ALL_MONTHS.includes(monthOf(x.date)) || !matchTime(r)) return;
+    by[x.bu]=(by[x.bu]||0)+x.pl2a;
+  });
+  const keys=S.ALL_BUS.filter(b=>b in by);
+  if(!keys.length) return {label:'PL2A', val:'—', sub:'chưa có số PL2A trong khoảng đang lọc'};
+  const pl=keys.reduce((s,b)=>s+by[b],0);
+  return {label:'PL2A', val:money(pl), sub:keys.map(b=>`${b} ${money(by[b])}`).join(' · ')};
 }
 const DEFAULT_SCHEMA = Object.keys(SCHEMAS)[0];
 const schemaOf  = src => SCHEMAS[src.schema] || SCHEMAS[DEFAULT_SCHEMA];
@@ -1273,7 +1289,7 @@ function csvUrlOf(src){
 /* ─── State — MỖI TRANG GIỮ DỮ LIỆU & BỘ LỌC RIÊNG ──── */
 function blankState(){
   return {
-    RAW:[], ALL_SKUS:[], ALL_BUS:[], ALL_GROUPS:[], ALL_MONTHS:[], ALL_DATES:[], ALL_WEEKS:[],
+    RAW:[], PL_EXTRA:[], RAW_BUS:[], ALL_SKUS:[], ALL_BUS:[], ALL_GROUPS:[], ALL_MONTHS:[], ALL_DATES:[], ALL_WEEKS:[],
     selBUs:new Set(), selSKUs:new Set(), selMonth:null,   // null = tất cả các tháng
     selStatus:'all',
     // Mỗi card nhớ riêng: tách theo chiều nào, và tick những giá trị nào
@@ -1481,6 +1497,28 @@ function parseSheet(text, sc, sheetName, range={}){
   return {rows:kept, noDate, noItem, empty, lostMoney, dec, total:rows.length};
 }
 
+/* ─── Parse sheet "Báo cáo ngày" (dạng ngang) ──────────────
+   Một dòng chứa ngày "dd/mm" theo cột, một dòng có nhãn `row` (vd PL1B)
+   ở cột đầu. Trả về [{date:'dd/mm', bu, pl2a}] với pl2a = VND / rate.    */
+function parsePL2ASheet(text, cfg){
+  const rows=Papa.parse(text,{skipEmptyLines:false}).data;
+  const isDM=c=>/^\d{1,2}\/\d{1,2}$/.test((c||'').trim());
+  let dRow=null, best=0;
+  rows.forEach(r=>{ const n=r.filter(isDM).length; if(n>best){ best=n; dRow=r; } });
+  const want=normHeader(cfg.row);
+  const vRow=rows.find(r=>r.slice(0,3).some(c=>normHeader(c)===want));
+  if(!dRow) throw new Error('không thấy dòng ngày (dd/mm)');
+  if(!vRow) throw new Error(`không thấy dòng ${cfg.row}`);
+  const out=[];
+  dRow.forEach((c,i)=>{
+    if(!isDM(c)) return;
+    const vnd=parseAmountWith(vRow[i],',');
+    if(!vnd) return;
+    out.push({date:normalizeDate(c.trim()), bu:cfg.name, pl2a:vnd/(cfg.rate||26000)});
+  });
+  return out;
+}
+
 // Chữ ký nội dung để phát hiện 2 sheet trả về cùng một dữ liệu (gid sai / publish thiếu sheet)
 function sigOf(text){
   let h=0;
@@ -1515,8 +1553,19 @@ async function loadData(force=false){
       }catch(e){ return {name:sh.label, err:e.message}; }
     }));
 
+    // Sàn chỉ có PL2A (vd Ritokey) — lỗi thì báo banner, không chặn dashboard
+    const plRes=await Promise.all((src.pl2aSheets||[]).map(async cfg=>{
+      try{
+        const csv=csvUrlOf(cfg), sep=csv.includes('?')?'&':'?';
+        const res=await fetch(csv+sep+'t='+now,{cache:'no-store'});
+        if(!res.ok) throw new Error(`HTTP ${res.status}`);
+        return {rows:parsePL2ASheet(await res.text(), cfg)};
+      }catch(e){ return {name:cfg.name, err:e.message}; }
+    }));
+    st.PL_EXTRA=plRes.flatMap(r=>r.rows||[]);
+
     const ok =results.filter(r=>!r.err);
-    const bad=results.filter(r=>r.err);
+    const bad=results.filter(r=>r.err).concat(plRes.filter(r=>r.err));
     if(!ok.length) throw new Error(
       bad.map(b=>`${b.name||'Sheet'}: ${b.err}`).join(' · ') + ' — kiểm tra quyền chia sẻ và gid của sheet');
 
@@ -1560,7 +1609,9 @@ async function loadData(force=false){
 function deriveConstants(){
   const prevSKUs=new Set(S.ALL_SKUS), prevBUs=new Set(S.ALL_BUS);
   S.ALL_SKUS=[...new Set(S.RAW.map(r=>r[1]))].sort();
-  S.ALL_BUS=[...new Set(S.RAW.map(r=>r[5]))].sort();
+  S.RAW_BUS=[...new Set(S.RAW.map(r=>r[5]))].sort();
+  // Sàn chỉ có PL2A (Ritokey) xếp sau cùng để màu các sàn cũ giữ nguyên
+  S.ALL_BUS=S.RAW_BUS.concat([...new Set((S.PL_EXTRA||[]).map(x=>x.bu))].filter(b=>!S.RAW_BUS.includes(b)));
   // trạng thái xếp theo thứ tự chuẩn, chỉ giữ những trạng thái thực sự có trong dữ liệu
   const present=new Set(S.RAW.map(r=>r[4]));
   S.ALL_GROUPS=STATUS_ORDER.filter(g=>present.has(g));
